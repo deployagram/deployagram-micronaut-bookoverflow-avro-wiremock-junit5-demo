@@ -6,6 +6,9 @@ version = "0.1"
 group = "com.deployagram.demo.bookoverflow"
 
 repositories {
+    // deployagram-call-recorder is installed locally from deployagram-jvm (packages/call-recorder, `mvn install`).
+    // Until it is released, this is where Gradle finds it.
+    mavenLocal()
     mavenCentral()
     maven {
         url "https://packages.confluent.io/maven/"
@@ -40,6 +43,13 @@ dependencies {
     testImplementation("org.testcontainers:testcontainers:2.0.5")
     testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
     testImplementation("org.awaitility:awaitility:4.3.0")
+
+    // Deployagram: instruments the service test. The WireMock recorder reports ClassicBooks calls, the annotation starts
+    // the Collector, and the Kafka interceptor reports each suggestion BookOverflow publishes. No Proxy is used.
+    testImplementation("com.deployagram:deployagram-annotations-junit5:1.2.1")
+    testImplementation("com.deployagram:deployagram-wiremock:1.0.0")
+    testImplementation("com.deployagram:deployagram-call-recorder:1.0.0")
+    testImplementation("com.deployagram:deployagram-kafka-interceptors:1.1.1")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 

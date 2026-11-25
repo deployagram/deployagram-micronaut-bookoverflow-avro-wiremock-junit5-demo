@@ -2,8 +2,13 @@ package com.deployagram.demo.bookoverflow;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.deployagram.docs.living.logger.jdk.rest.client.DiagramLoggerClient;
+import com.deployagram.living.environment.DeployagramEnvironment;
+import com.deployagram.wiremock.DeployagramWireMockRecorder;
+import com.github.deployagram.annotations.junit5.Deployagram;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.client.WireMock;
+import com.github.tomakehurst.wiremock.verification.LoggedRequest;
 import io.micronaut.http.HttpRequest;
 import io.micronaut.http.HttpResponse;
 import io.micronaut.http.HttpStatus;
@@ -44,6 +49,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @MicronautTest
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
+@Deployagram(startEnvironment = true, startProxy = false)
 class BookOverflowServiceTest implements TestPropertyProvider {
 
     private static final String EMAIL_ADDRESS = "test@deployagram.com";
@@ -73,13 +79,24 @@ class BookOverflowServiceTest implements TestPropertyProvider {
 
     @Override
     public Map<String, String> getProperties() {
+        int collectorPort = DeployagramEnvironment.getMappedPortForLoggerIfRunning()
+                .orElseThrow(() -> new IllegalStateException("The Deployagram Collector is not running"));
         kafka.start();
         classicBooks = new WireMockServer(options().port(CLASSIC_BOOKS_PORT));
         classicBooks.start();
-        return Map.of(
-                "classicbooks.url", "http://localhost:" + CLASSIC_BOOKS_PORT,
-                "kafka.bootstrap.servers", kafka.bootstrapServers(),
-                "kafka.producers.default.schema.registry.url", kafka.schemaRegistryUrl()
+        // The recorder writes each call BookOverflow makes to ClassicBooks, and the answer, to the Collector.
+        classicBooks.addMockServiceRequestListener(new DeployagramWireMockRecorder(
+                new DiagramLoggerClient("localhost", collectorPort), "BookOverflow", "ClassicBooks"));
+        // The producer interceptor reports each suggestion to the Collector. The Collector may be on a port other than
+        // the one in application.properties, so the interceptor is pointed at the one this environment is using.
+        return Map.ofEntries(
+                Map.entry("classicbooks.url", "http://localhost:" + CLASSIC_BOOKS_PORT),
+                Map.entry("kafka.bootstrap.servers", kafka.bootstrapServers()),
+                Map.entry("kafka.producers.default.schema.registry.url", kafka.schemaRegistryUrl()),
+                Map.entry("kafka.producers.default.interceptor.classes", "com.deployagram.kafka.interceptors.SchemaAwareProducerInterceptor"),
+                Map.entry("kafka.producers.default.logger.hostname", "localhost"),
+                Map.entry("kafka.producers.default.logger.port", String.valueOf(collectorPort)),
+                Map.entry("kafka.producers.default.producing.app.name.SuppliedSuggestionsTopic", "BookOverflow")
         );
     }
 
@@ -97,6 +114,7 @@ class BookOverflowServiceTest implements TestPropertyProvider {
 
         thenTheBookIsReturned();
         thenTheSuggestionIsPublished();
+        thenClassicBooksWasCalledOnceAndNothingElse();
     }
 
     @Test
@@ -104,6 +122,7 @@ class BookOverflowServiceTest implements TestPropertyProvider {
         whenTheSuggestionIsRequestedWithoutAnEmailAddress();
 
         thenTheRequestIsRejectedAsBadRequest();
+        thenClassicBooksWasNotCalled();
     }
 
     private void givenClassicBooksHasABookToSuggest() {
@@ -147,6 +166,24 @@ class BookOverflowServiceTest implements TestPropertyProvider {
                 ((List<?>) suggestion.get("authors")).stream().map(Object::toString).toList());
     }
 
+    /** BookOverflow calls ClassicBooks exactly once, and nothing else on the double is called. */
+    private void thenClassicBooksWasCalledOnceAndNothingElse() {
+        classicBooks.verify(1, WireMock.getRequestedFor(urlEqualTo(CLASSIC_BOOKS_RANDOM_PATH)));
+        thenClassicBooksWasNotCalledUnexpectedly();
+    }
+
+    /** A rejected request never reaches ClassicBooks. */
+    private void thenClassicBooksWasNotCalled() {
+        classicBooks.verify(0, WireMock.getRequestedFor(urlEqualTo(CLASSIC_BOOKS_RANDOM_PATH)));
+        thenClassicBooksWasNotCalledUnexpectedly();
+    }
+
+    /** A call that matches no stub is a mistake in the test or the application, so the test fails on it. */
+    private void thenClassicBooksWasNotCalledUnexpectedly() {
+        List<LoggedRequest> unmatched = classicBooks.findAllUnmatchedRequests();
+        assertTrue(unmatched.isEmpty(), "ClassicBooks was called without a matching stub: " + unmatched);
+    }
+
     private void thenTheRequestIsRejectedAsBadRequest() {
         assertEquals(HttpStatus.BAD_REQUEST, response.getStatus());
     }
@@ -182,6 +219,8 @@ class BookOverflowServiceTest implements TestPropertyProvider {
         } catch (HttpClientResponseException e) {
             response = e.getResponse();
         }
+        InboundCalls.recorder().recordResponse("GET", response.getStatus().getCode(),
+                response.getHeaders().asMap(), response.getBody().map(Object::toString).orElse(null));
     }
 
     private static String bodyOf(HttpResponse<?> response) {
