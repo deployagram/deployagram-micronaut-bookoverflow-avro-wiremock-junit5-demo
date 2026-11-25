@@ -1,0 +1,63 @@
+plugins {
+    id("io.micronaut.application") version "5.0.2"
+}
+
+version = "0.1"
+group = "com.deployagram.demo.bookoverflow"
+
+repositories {
+    mavenCentral()
+    maven {
+        url "https://packages.confluent.io/maven/"
+    }
+}
+
+ext {
+    confluentVersion = "7.6.1"
+}
+
+dependencies {
+    annotationProcessor("io.micronaut:micronaut-http-validation")
+    annotationProcessor("io.micronaut.serde:micronaut-serde-processor")
+
+    implementation("io.micronaut:micronaut-http-server-netty")
+    implementation("io.micronaut:micronaut-http-client")
+    implementation("io.micronaut.serde:micronaut-serde-jackson")
+    implementation("io.micronaut.kafka:micronaut-kafka")
+    runtimeOnly("ch.qos.logback:logback-classic")
+
+    // BookOverflow publishes an Avro DontForgetMessage to SuppliedSuggestionsTopic through Confluent Schema Registry.
+    implementation("io.confluent:kafka-avro-serializer:${confluentVersion}")
+
+    testImplementation("io.micronaut.test:micronaut-test-junit5")
+    testImplementation("io.micronaut:micronaut-http-client")
+    testImplementation("io.micronaut.reactor:micronaut-reactor")
+
+    // ClassicBooks is a WireMock double. The standalone build is WireMock 2.35, as the other WireMock demos use.
+    testImplementation("com.github.tomakehurst:wiremock-jre8-standalone:2.35.1")
+
+    // A Testcontainers Kafka broker plus a Schema Registry container stand in for the real cluster in the test.
+    testImplementation("org.testcontainers:testcontainers:2.0.5")
+    testImplementation("org.testcontainers:testcontainers-kafka:2.0.5")
+    testImplementation("org.awaitility:awaitility:4.3.0")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+application {
+    mainClass.set("com.deployagram.demo.bookoverflow.Application")
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+
+micronaut {
+    runtime("netty")
+    testRuntime("junit5")
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}
